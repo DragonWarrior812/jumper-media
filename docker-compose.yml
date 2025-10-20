@@ -1,0 +1,96 @@
+# Created by Carlos Borraz  2025-10-19
+# Carlos Note: I will use Docker to deploy this and this docker-compose file sets up a PostgreSQL database, a FastAPI-based analytics API service, pgAdmin for database management, and Redis for caching. It includes health checks and volume mappings for data persistence.
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: jumper_media_db
+    environment:
+      POSTGRES_USER: jumper_user
+      POSTGRES_PASSWORD: jumper_pass_2025
+      POSTGRES_DB: jumper_media
+      POSTGRES_INITDB_ARGS: "-E UTF8"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./01_schema_setup.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      - ./02_load_sample_data.sql:/docker-entrypoint-initdb.d/02_data.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jumper_user -d jumper_media"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - jumper_network
+
+  # Analytics API
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: jumper_media_api
+    environment:
+      DATABASE_URL: postgresql://jumper_user:jumper_pass_2025@postgres:5432/jumper_media
+      API_TITLE: Jumper Media Analytics API
+      API_VERSION: 1.0.0
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./:/app
+    command: uvicorn api_service:app --host 0.0.0.0 --port 8000 --reload
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - jumper_network
+
+  # pgAdmin for database management (optional)
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: jumper_media_pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@jumper.com
+      PGADMIN_DEFAULT_PASSWORD: admin123
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    networks:
+      - jumper_network
+
+  # Redis for caching (optional, for production)
+  redis:
+    image: redis:7-alpine
+    container_name: jumper_media_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - jumper_network
+
+volumes:
+  postgres_data:
+  pgadmin_data:
+  redis_data:
+
+networks:
+  jumper_network:
+    driver: bridge
